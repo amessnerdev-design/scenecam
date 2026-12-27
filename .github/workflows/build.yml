@@ -1,0 +1,53 @@
+name: Build SceneCam
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Logic tests
+        run: |
+          swiftc -parse-as-library Exposure.swift Advice.swift Tests.swift -o /tmp/logic
+          /tmp/logic
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          cp icon.png Assets.xcassets/AppIcon.appiconset/icon.png
+          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          xcodegen generate
+      - name: Build for iPhone
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project SceneCam.xcodeproj -scheme SceneCam -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee /tmp/device.log | grep -E 'error:|warning: .*deprecat|BUILD' || { tail -60 /tmp/device.log; exit 1; }
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/SceneCam.app Payload/
+          zip -qry SceneCam.ipa Payload
+      - name: Simulator screenshots
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone 1[78]' | head -1 | grep -oE '[0-9A-F-]{36}')
+          xcodebuild -project SceneCam.xcodeproj -scheme SceneCam -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build > /tmp/sim.log 2>&1 || { tail -60 /tmp/sim.log; exit 1; }
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" sim/Build/Products/Debug-iphonesimulator/SceneCam.app
+          xcrun simctl launch "$UDID" design.amessnerdev.scenecam -demo
+          sleep 25
+          xcrun simctl io "$UDID" screenshot screen-camera.png
+          xcrun simctl terminate "$UDID" design.amessnerdev.scenecam
+          xcrun simctl launch "$UDID" design.amessnerdev.scenecam -demo -settings
+          sleep 8
+          xcrun simctl io "$UDID" screenshot screen-settings.png
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-$GITHUB_RUN_NUMBER" SceneCam.ipa screen-camera.png screen-settings.png --title "SceneCam build $GITHUB_RUN_NUMBER" --notes "Unsigned iPhone app. Install SceneCam.ipa with Sideloadly. Screenshots come from the simulator with sample data."
