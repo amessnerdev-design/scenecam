@@ -39,8 +39,8 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
     let demo = ProcessInfo.processInfo.arguments.contains("-demo")
 
     private static let allLenses = [
-        Lens(id: "0.5x", name: "0.5x", type: .builtInUltraWideCamera),
-        Lens(id: "1x", name: "1x", type: .builtInWideAngleCamera),
+        Lens(id: "0.5x", name: "0.5", type: .builtInUltraWideCamera),
+        Lens(id: "1x", name: "1×", type: .builtInWideAngleCamera),
         Lens(id: "tele", name: "Tele", type: .builtInTelephotoCamera),
     ]
 
@@ -148,6 +148,13 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         d.unlockForConfiguration()
     }
 
+    /// Drops the last answer, used when switching between Privacy and Better settings.
+    func clearReading() {
+        reading = nil
+        message = nil
+        resetToAuto()
+    }
+
     func resetToAuto() {
         manual = false
         applied = nil
@@ -156,7 +163,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
 
     // MARK: Read the scene
 
-    func readScene() {
+    func readScene(with brain: Brain) {
         guard !busy else { return }
         if demo { loadDemo(); return }
         busy = true
@@ -167,14 +174,14 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
         queue.async {
             // Meter in auto so the numbers reflect the light, not earlier manual settings.
             self.setAuto()
-            self.queue.asyncAfter(deadline: .now() + 0.4) { self.meterThenGrab(tries: 12) }
+            self.queue.asyncAfter(deadline: .now() + 0.4) { self.meterThenGrab(brain: brain, tries: 12) }
         }
     }
 
-    private func meterThenGrab(tries: Int) {
+    private func meterThenGrab(brain: Brain, tries: Int) {
         guard let d = device, session.isRunning else { return fail("Camera isn't ready.") }
         if d.isAdjustingExposure && tries > 0 {
-            queue.asyncAfter(deadline: .now() + 0.1) { self.meterThenGrab(tries: tries - 1) }
+            queue.asyncAfter(deadline: .now() + 0.1) { self.meterThenGrab(brain: brain, tries: tries - 1) }
             return
         }
         let meter = Meter(aperture: Double(d.lensAperture), duration: d.exposureDuration.seconds,
@@ -188,7 +195,7 @@ final class CameraModel: NSObject, ObservableObject, AVCaptureVideoDataOutputSam
             guard let image, let data = Groq.jpeg(image) else { return self.fail("Couldn't grab a picture.") }
             Task {
                 do {
-                    let advice = try await Groq.advise(jpeg: data, context: context)
+                    let advice = try await brain.advise(jpeg: data, context: context)
                     let settings = Exposure.solve(kind: advice.kind, wantedAperture: advice.aperture,
                                                   wantedSlowest: advice.shutter, meter: meter, limits: limits)
                     await MainActor.run {
