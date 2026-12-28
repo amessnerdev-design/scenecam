@@ -39,15 +39,20 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" sim/Build/Products/Debug-iphonesimulator/SceneCam.app
-          xcrun simctl launch "$UDID" design.amessnerdev.scenecam -demo
-          sleep 25
-          xcrun simctl io "$UDID" screenshot screen-camera.png
-          xcrun simctl terminate "$UDID" design.amessnerdev.scenecam
-          xcrun simctl launch "$UDID" design.amessnerdev.scenecam -demo -settings
-          sleep 8
-          xcrun simctl io "$UDID" screenshot screen-settings.png
+          shot() {
+            name="$1"; shift
+            xcrun simctl launch "$UDID" design.amessnerdev.scenecam -demo "$@"
+            sleep 12
+            xcrun simctl io "$UDID" screenshot "$name.png"
+            xcrun simctl terminate "$UDID" design.amessnerdev.scenecam
+          }
+          sleep 10
+          shot screen-privacy -brain privacy
+          shot screen-better -brain better
+          shot screen-photo -photo
+          shot screen-settings -settings
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-$GITHUB_RUN_NUMBER" SceneCam.ipa screen-camera.png screen-settings.png --title "SceneCam build $GITHUB_RUN_NUMBER" --notes "Unsigned iPhone app. Install SceneCam.ipa with Sideloadly. Screenshots come from the simulator with sample data."
+          gh release create "build-$GITHUB_RUN_NUMBER" SceneCam.ipa screen-privacy.png screen-better.png screen-photo.png screen-settings.png --title "SceneCam build $GITHUB_RUN_NUMBER" --notes "Unsigned iPhone app. Install SceneCam.ipa with Sideloadly. Screenshots come from the simulator with sample data."
