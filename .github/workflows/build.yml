@@ -29,11 +29,20 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/SceneCam.app Payload/
           zip -qry SceneCam.ipa Payload
+      - name: Icon renders
+        continue-on-error: true
+        run: |
+          mkdir -p renders
+          TOOL="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/ictool"
+          for r in Default Dark ClearLight ClearDark TintedDark; do
+            "$TOOL" AppIcon.icon --export-image --output-file "$PWD/renders/icon-$r.png" --platform iOS --rendition "$r" --width 1024 --height 1024 --scale 1 || echo "render $r failed"
+          done
       - name: Release IPA
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-$GITHUB_RUN_NUMBER" SceneCam.ipa --title "SceneCam build $GITHUB_RUN_NUMBER" --notes "Unsigned iPhone app. Install SceneCam.ipa with Sideloadly. Screenshots, when present, are from the simulator with sample data."
+          gh release upload "build-$GITHUB_RUN_NUMBER" renders/*.png || true
       - name: Simulator screenshots
         continue-on-error: true
         timeout-minutes: 15
