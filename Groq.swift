@@ -67,7 +67,7 @@ enum Groq {
         "scene": one of "landscape", "portrait", "night", "action", "closeup", "other"
         "label": 2 to 5 words naming what you see
         "aperture": f-number as a number
-        "shutter": the slowest shutter speed that still keeps this subject sharp, as a string like "1/250"
+        "shutter": shutter duration, as a string like "1/250" or "0.3". For explicit follow-ups, target the requested effect, including intentional blur
         "iso": ISO as a number
         "why": one short plain sentence explaining the choice
         "tip": one short practical tip for this shot (framing, lens, steadiness)

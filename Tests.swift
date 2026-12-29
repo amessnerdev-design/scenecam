@@ -34,6 +34,16 @@ struct LogicTests {
         let b = Exposure.solve(kind: .action, wantedAperture: nil, wantedSlowest: nil, meter: black, limits: main)
         check(b.iso == 6400 && b.duration <= 1 && b.warning != nil, "impossible light warns, stays in range")
 
+        let shade = Meter(aperture: 4, duration: 0.3, iso: 50, offset: 0)
+        if let creative = Exposure.target(0.3, aperture: 4, meter: shade, limits: main),
+           let faster = Exposure.target(1.0 / 30, aperture: 4, meter: shade, limits: main),
+           let bright = Exposure.target(0.3, aperture: 4, meter: day, limits: main) {
+            check(abs(creative.duration - 0.3) < 0.001 && ok(creative, shade, main), "creative shutter preserves intended blur in shade")
+            check(faster.warning == nil && !Exposure.needsBrace(faster.duration, lens: "1x") && ok(faster, shade, main), "handheld fix keeps exposure")
+            check(bright.duration < 0.3 && bright.warning != nil && ok(bright, day, main), "bright light clamps creative shutter with a warning")
+        } else { check(false, "creative shutter produces a result") }
+        check(Exposure.needsBrace(1.0 / 60, lens: "tele") && !Exposure.needsBrace(1.0 / 60, lens: "1x"), "telephoto is more sensitive to shake")
+
         let a = Advice.parse("ok {\"scene\":\"close-up\",\"aperture\":\"f/2.8\",\"shutter\":\"1/250\",\"iso\":100,\"why\":\"x\"}")
         check(a?.kind == .closeup && a?.aperture == 2.8 && a?.shutter == 1.0 / 250 && a?.iso == 100, "parses reply")
         check(Advice.parse("sorry") == nil, "rejects non-JSON")

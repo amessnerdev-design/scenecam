@@ -34,6 +34,7 @@ struct SettingsRow: View {
     let aperture: String
     let shutter: String
     let iso: String
+    var changed: Set<String> = []
     var body: some View {
         HStack {
             cell("Aperture", aperture)
@@ -45,6 +46,7 @@ struct SettingsRow: View {
         VStack(spacing: 2) {
             Text(name).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(changed.contains(name) ? Color.mint : Color.primary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -88,6 +90,13 @@ struct CameraView: View {
     @StateObject private var camera = CameraModel()
     @Environment(\.scenePhase) private var phase
     @AppStorage("brain") private var brain = Brain.privacy
+    @AppStorage("extraAsk") private var extraAsk = true
+    @AppStorage("extraHandheld") private var extraHandheld = true
+    @AppStorage("extraNudges") private var extraNudges = true
+    @AppStorage("extraReview") private var extraReview = true
+    @State private var question = ""
+    @FocusState private var asking: Bool
+    @State private var reviewShot: ReviewShot?
     @State private var showSettings = ProcessInfo.processInfo.arguments.contains("-settings")
     @State private var showPhoto = ProcessInfo.processInfo.arguments.contains("-photo")
 
@@ -96,6 +105,14 @@ struct CameraView: View {
     var body: some View {
         ZStack {
             viewfinder.ignoresSafeArea()
+            if let tilt = camera.tilt, extraNudges, !asking {
+                ZStack {
+                    Capsule().fill(.white.opacity(0.65)).frame(width: 138, height: 1)
+                    Capsule().fill(.yellow.opacity(0.85)).frame(width: 94, height: 2)
+                        .rotationEffect(.degrees(Double(tilt)))
+                }
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
             VStack(spacing: 10) {
                 BrainToggle(brain: $brain)
                     .disabled(camera.busy)
@@ -108,12 +125,14 @@ struct CameraView: View {
                     notice("Allow camera access in iPhone Settings.")
                 }
                 if camera.busy {
-                    ProgressView("Reading the scene").padding(16).glassEffect(glass, in: .rect(cornerRadius: 20))
+                    ProgressView(camera.reading == nil ? "Reading the scene" : "Thinking about your question").padding(16).glassEffect(glass, in: .rect(cornerRadius: 20))
                 }
                 if let message = camera.message {
                     notice(message)
                 }
                 Spacer(minLength: 0)
+                quietHints
+                    .animation(.easeInOut(duration: 0.2), value: camera.recentShot?.id)
                 panel
                 lensRow
                 bottomBar
@@ -129,12 +148,98 @@ struct CameraView: View {
         .sheet(isPresented: $showPhoto) {
             PhotoAdviceView().presentationDetents([.fraction(0.9)])
         }
-        .onAppear { camera.start() }
-        .onChange(of: brain) { _, _ in camera.clearReading() }
+        .sheet(item: $reviewShot) { shot in
+            ShotReviewView(shot: shot, brain: brain, camera: camera)
+                .presentationDetents([.large])
+        }
+        .onAppear {
+            camera.start()
+            updateNudges()
+            let args = ProcessInfo.processInfo.arguments
+            if camera.demo && args.contains("-review") {
+                reviewShot = ReviewShot(jpeg: Data(), lens: "1x", inputMeter: nil, limits: nil, used: "Shot at f/2.8 · 1/250 · ISO 50")
+            } else if camera.demo && args.contains("-review-button") {
+                camera.recentShot = ReviewShot(jpeg: Data(), lens: "1x", inputMeter: nil, limits: nil, used: "")
+            }
+        }
+        .onChange(of: extraNudges) { _, _ in updateNudges() }
+        .onChange(of: showSettings) { _, _ in updateNudges() }
+        .onChange(of: showPhoto) { _, _ in updateNudges() }
+        .onChange(of: reviewShot?.id) { _, _ in updateNudges() }
+        .onChange(of: brain) { _, _ in camera.clearReading(); question = "" }
         .onChange(of: phase) { _, new in
+            updateNudges()
             if new == .active { camera.start() }
             if new == .background { camera.resetToAuto(); camera.stop() }
         }
+    }
+
+    private func updateNudges() {
+        camera.setNudges(extraNudges && phase == .active && !showSettings && !showPhoto && reviewShot == nil)
+    }
+
+    @ViewBuilder private var quietHints: some View {
+        if extraReview, let shot = camera.recentShot, !camera.busy, !asking {
+            HStack {
+                Button {
+                    camera.recentShot = nil
+                    reviewShot = shot
+                } label: {
+                    HStack(spacing: 7) {
+                        if let image = UIImage(data: shot.jpeg) {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: 23, height: 23).clipShape(Circle())
+                        }
+                        Text(brain == .better ? "Review with Groq" : "Review shot")
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+                Spacer(minLength: 0)
+            }
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.2), value: camera.recentShot?.id)
+        } else if let tilt = camera.tilt, extraNudges, !asking {
+            Text("Tilt \(tilt > 0 ? "left" : "right") a little · \(abs(tilt))°")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .glassEffect(glass, in: .capsule)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func sendQuestion() {
+        guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !camera.busy else { return }
+        let text = question
+        question = ""
+        asking = false
+        camera.ask(text, brain: brain)
+    }
+
+    private var questionField: some View {
+        HStack(spacing: 8) {
+            TextField(brain == .better ? "Ask Groq about this shot" : "Ask about this shot", text: $question)
+                .font(.subheadline)
+                .focused($asking)
+                .submitLabel(.send)
+                .onSubmit(sendQuestion)
+            Button(action: sendQuestion) {
+                Image(systemName: "arrow.up").frame(minWidth: 28, minHeight: 28)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel(brain == .better ? "Send question to Groq" : "Ask on this iPhone")
+            .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || camera.busy)
+        }
+        .padding(.leading, 12).padding(.trailing, 4)
+        .glassEffect(glass, in: .capsule)
+    }
+
+    private func changed(_ current: Settings) -> Set<String> {
+        guard extraAsk, let previous = camera.changedSettings else { return [] }
+        var fields: Set<String> = []
+        if Exposure.apertureText(current.aperture) != Exposure.apertureText(previous.aperture) { fields.insert("Aperture") }
+        if Exposure.shutterText(current.duration) != Exposure.shutterText(previous.duration) { fields.insert("Shutter") }
+        if current.iso.rounded() != previous.iso.rounded() { fields.insert("ISO") }
+        return fields
     }
 
     private func notice(_ text: String) -> some View {
@@ -163,6 +268,7 @@ struct CameraView: View {
                             .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .disabled(camera.busy)
                 }
             }
             .padding(3)
@@ -181,24 +287,36 @@ struct CameraView: View {
             VStack(spacing: 10) {
                 Text(r.advice.label.isEmpty ? r.advice.kind.title : "\(r.advice.kind.title) · \(r.advice.label)")
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
+                if extraAsk, let q = camera.lastQuestion {
+                    Text(q).font(.caption.weight(.medium)).lineLimit(2)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(.white.opacity(0.14), in: Capsule())
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 SettingsRow(aperture: Exposure.apertureText(r.settings.aperture),
                             shutter: Exposure.shutterText(r.settings.duration),
-                            iso: String(Int(r.settings.iso.rounded())))
+                            iso: String(Int(r.settings.iso.rounded())), changed: changed(r.settings))
                 Text(r.advice.why).font(.subheadline).multilineTextAlignment(.center)
-                Text([r.settings.warning, r.advice.tip, r.variableAperture ? nil : "This lens has a fixed aperture."]
+                if extraHandheld && Exposure.needsBrace(r.settings.duration, lens: camera.lens) {
+                    handheld(r)
+                }
+                Text([r.settings.warning == "Slow shutter. Brace the phone or use a tripod." ? nil : r.settings.warning,
+                      camera.lastQuestion == nil ? r.advice.tip : nil, r.variableAperture ? nil : "This lens has a fixed aperture."]
                         .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " "))
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let applied = camera.applied {
                     Text(applied).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
                 }
-                if camera.manual {
-                    Button { camera.resetToAuto() } label: { Text("Back to auto").frame(maxWidth: .infinity) }
-                        .buttonStyle(.glass).controlSize(.large)
-                } else {
+                if extraAsk && camera.canAsk { questionField }
+                if !asking {
+                    if camera.manual {
+                        Button("Back to auto") { camera.resetToAuto() }
+                            .buttonStyle(.glass).controlSize(.small)
+                    }
                     Button { camera.useSettings() } label: {
                         Text("Use these settings").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent).controlSize(.large)
+                    .buttonStyle(.glassProminent).controlSize(.large).disabled(camera.busy)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -207,11 +325,25 @@ struct CameraView: View {
         }
     }
 
+    private func handheld(_ reading: Reading) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "hand.raised")
+            Text("Slow shutter. Brace your phone.")
+            if let fix = camera.fasterOption(reading) {
+                Button("Try \(Exposure.shutterText(fix.duration))") { camera.chooseFaster(fix) }
+                    .buttonStyle(.plain).disabled(camera.busy)
+            }
+        }
+        .font(.caption.weight(.medium)).foregroundStyle(Color.yellow)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+    }
+
     private var bottomBar: some View {
         HStack {
             roundButton("photo", "Advice on a photo") { showPhoto = true }
             Spacer()
-            Button { camera.takePhoto() } label: {
+            Button { camera.takePhoto(offerReview: extraReview) } label: {
                 Circle().fill(.white).frame(width: 58, height: 58)
                     .padding(5).overlay(Circle().stroke(.white, lineWidth: 3))
             }
@@ -238,12 +370,22 @@ struct SettingsView: View {
     @State private var key = KeyStore.load()
     @AppStorage("groqModel") private var model = Groq.defaultModel
     @State private var result = ""
+    @AppStorage("extraAsk") private var extraAsk = true
+    @AppStorage("extraHandheld") private var extraHandheld = true
+    @AppStorage("extraNudges") private var extraNudges = true
+    @AppStorage("extraReview") private var extraReview = true
 
     private let card = Color.white.opacity(0.08)
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Extras") {
+                    Toggle("Ask the scene", isOn: $extraAsk)
+                    Toggle("Handheld warning", isOn: $extraHandheld)
+                    Toggle("Composition nudges", isOn: $extraNudges)
+                    Toggle("Review after a shot", isOn: $extraReview)
+                }.listRowBackground(card)
                 Section {
                     LabeledContent("Apple Intelligence", value: AppleModel.problem == nil ? "Ready" : "Not ready")
                     LabeledContent("Internet needed", value: "No")
@@ -268,7 +410,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Better settings")
                 } footer: {
-                    Text("A small copy without location data goes to Groq only in Better settings, when you tap Read scene or read a photo.")
+                    Text("A small copy without location data goes to Groq only in Better settings, when you ask for a scene read, follow-up, or photo review.")
                 }
                 .listRowBackground(card)
                 Section("This camera") {
@@ -328,7 +470,7 @@ struct PhotoAdviceView: View {
                     }
                     // Switching modes never sends a photo by itself.
                     if small != nil && advice == nil && !busy {
-                        Button { Task { await read() } } label: { Text("Read this photo").frame(maxWidth: .infinity) }
+                        Button { Task { await read() } } label: { Text(brain == .better ? "Read this photo with Groq" : "Read this photo").frame(maxWidth: .infinity) }
                             .buttonStyle(.glass).controlSize(.large)
                     }
                     PhotosPicker(selection: $item, matching: .images) {
@@ -369,7 +511,7 @@ struct PhotoAdviceView: View {
         image = UIImage(data: copy)
         small = copy
         used = Self.exif(data)
-        await read()
+        busy = false
     }
 
     @MainActor private func read() async {
@@ -385,7 +527,7 @@ struct PhotoAdviceView: View {
         }
     }
 
-    static func exif(_ data: Data) -> String {
+    nonisolated static func exif(_ data: Data) -> String {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
               let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] else { return "" }
@@ -394,5 +536,89 @@ struct PhotoAdviceView: View {
         if let t = exif[kCGImagePropertyExifExposureTime as String] as? Double { parts.append(Exposure.shutterText(t)) }
         if let iso = (exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber])?.first { parts.append("ISO \(iso.intValue)") }
         return parts.isEmpty ? "" : "Shot at " + parts.joined(separator: " · ")
+    }
+}
+
+
+struct ShotReviewView: View {
+    let shot: ReviewShot
+    let brain: Brain
+    @ObservedObject var camera: CameraModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var advice: Advice?
+    @State private var proposed: Settings?
+    @State private var error: String?
+
+    private var displaySample: Bool { camera.demo && shot.jpeg.isEmpty }
+    private var settings: Settings? {
+        displaySample ? Settings(aperture: 2.8, duration: 1.0 / 500, iso: 50, warning: nil) : proposed
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let image = UIImage(data: shot.jpeg) {
+                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300)
+                            .clipShape(.rect(cornerRadius: 26))
+                    } else if displaySample {
+                        LinearGradient(colors: [.blue, .teal, .green], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 235).clipShape(.rect(cornerRadius: 26))
+                    }
+                    if !shot.used.isEmpty { Text(shot.used).font(.caption).foregroundStyle(.secondary) }
+                    if displaySample || advice != nil {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Worked").font(.caption.weight(.semibold)).foregroundStyle(Color.mint)
+                            Text(advice?.why ?? "Good depth from the rocks to the misty hills.")
+                            Text("For take two").font(.caption.weight(.semibold)).foregroundStyle(Color.mint).padding(.top, 5)
+                            Text(advice?.tip ?? "Move the subject away from the center to give the river room.")
+                        }
+                        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                        if let s = settings {
+                            SettingsRow(aperture: Exposure.apertureText(s.aperture), shutter: Exposure.shutterText(s.duration), iso: String(Int(s.iso.rounded())))
+                            if let w = s.warning { Text(w).font(.caption).foregroundStyle(.secondary) }
+                            if camera.lens == shot.lens {
+                                Button {
+                                    if let advice { camera.useReviewSettings(s, advice: advice, shot: shot) }
+                                    dismiss()
+                                } label: { Text("Use for take two").frame(maxWidth: .infinity) }
+                                .buttonStyle(.glassProminent).controlSize(.large)
+                            } else {
+                                Text("Switch back to the original lens to apply these settings.").font(.caption)
+                            }
+                        }
+                        Label(brain == .privacy ? "Reviewed on your iPhone" : "Reviewed with Groq", systemImage: brain == .privacy ? "lock" : "sparkles")
+                            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                    } else if let error {
+                        Text(error).font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView("Reviewing the photo").frame(maxWidth: .infinity)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Your shot")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+        .task(id: shot.id) { await analyze() }
+    }
+
+    @MainActor private func analyze() async {
+        guard !displaySample, !Task.isCancelled else { return }
+        do {
+            let a = try await brain.advise(jpeg: shot.jpeg, context: """
+            Critique this exact captured iPhone photo, rather than describing the scene. \(shot.used)
+            In why, say one specific thing that worked. In tip, give one specific observation and one change for the next shot. Suggest shutter and aperture for the next shot in the same light.
+            """)
+            guard !Task.isCancelled else { return }
+            advice = a
+            if let meter = shot.inputMeter, let limits = shot.limits, let shutter = a.shutter {
+                proposed = Exposure.target(shutter, aperture: a.aperture, meter: meter, limits: limits)
+            }
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
     }
 }

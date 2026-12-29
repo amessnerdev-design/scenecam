@@ -129,9 +129,38 @@ enum Exposure {
         return Settings(aperture: n, duration: t, iso: iso, warning: warning)
     }
 
+    /// A creative shutter target. Pick the nearest exposure the lens can actually meter.
+    static func target(_ seconds: Double, aperture: Double?, meter: Meter, limits: CameraLimits) -> Settings? {
+        let k = meter.constant
+        guard k.isFinite, k > 0, seconds.isFinite, seconds > 0 else { return nil }
+        let apertures = limits.variableAperture ? (limits.stops.isEmpty ? [limits.minAperture, limits.maxAperture] : limits.stops) : [limits.minAperture]
+        let choices = apertures.map { n -> Settings in
+            let lo = max(limits.minDuration, k * n * n / limits.maxISO)
+            let hi = min(limits.maxDuration, k * n * n / limits.minISO)
+            let t = min(max(min(max(seconds, lo), hi), limits.minDuration), limits.maxDuration)
+            let iso = min(max(k * n * n / t, limits.minISO), limits.maxISO)
+            let error = log2(t * iso / (n * n) / k)
+            let warning: String?
+            if error > 0.3 || t < seconds * 0.8 { warning = "Can't go that slow at this light level. Showing the closest usable setting." }
+            else if error < -0.3 || t > seconds * 1.25 { warning = "Can't go that fast at this light level. Showing the closest usable setting." }
+            else { warning = nil }
+            return Settings(aperture: n, duration: t, iso: iso, warning: warning)
+        }
+        func cost(_ s: Settings) -> Double {
+            8 * abs(log2(s.duration * s.iso / (s.aperture * s.aperture) / k))
+            + abs(log2(s.duration / seconds)) + 0.04 * abs(s.aperture - (aperture ?? limits.minAperture))
+        }
+        return choices.min { cost($0) < cost($1) }
+    }
+
+    static let handheldLimit = 1.0 / 30.0
+    static func needsBrace(_ seconds: Double, lens: String) -> Bool {
+        seconds > (lens == "tele" ? 1.0 / 80.0 : handheldLimit) + 0.0001
+    }
+
     static func shutterText(_ t: Double) -> String {
         if t <= 0 { return "-" }
-        if t < 0.5 { return "1/\(Int((1 / t).rounded()))" }
+        if t < 0.25 { return "1/\(Int((1 / t).rounded()))" }
         return String(format: "%.1fs", t)
     }
 

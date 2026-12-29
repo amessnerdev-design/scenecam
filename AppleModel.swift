@@ -26,7 +26,7 @@ struct SceneAnswer {
     var label: String
     @Guide(description: "Aperture f-number")
     var aperture: Double
-    @Guide(description: "Slowest shutter speed that keeps this subject sharp, written like 1/250")
+    @Guide(description: "Shutter duration as a fraction like 1/250 or seconds like 0.3. For a follow-up, allow intentional motion blur if requested.")
     var shutter: String
     @Guide(description: "ISO")
     var iso: Int
