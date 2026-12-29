@@ -19,10 +19,7 @@ jobs:
       - name: Generate project
         run: |
           brew install xcodegen
-          mkdir -p Assets.xcassets/AppIcon.appiconset
-          cp icon.png Assets.xcassets/AppIcon.appiconset/icon.png
-          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
-          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          python3 icon.py
           xcodegen generate
       - name: Build for iPhone
         run: |
@@ -76,10 +73,7 @@ jobs:
       - name: Generate project and build simulator
         run: |
           brew install xcodegen
-          mkdir -p Assets.xcassets/AppIcon.appiconset
-          cp icon.png Assets.xcassets/AppIcon.appiconset/icon.png
-          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
-          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          python3 icon.py
           xcodegen generate
           UDID=$(xcrun simctl list devices available | grep -E 'iPhone 1[78]' | head -1 | grep -oE '[0-9A-F-]{36}')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
