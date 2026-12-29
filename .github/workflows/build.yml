@@ -42,17 +42,22 @@ jobs:
           shot() {
             name="$1"; shift
             xcrun simctl launch "$UDID" design.amessnerdev.scenecam -demo "$@"
-            sleep 12
+            sleep 3
             xcrun simctl io "$UDID" screenshot "$name.png"
             xcrun simctl terminate "$UDID" design.amessnerdev.scenecam
           }
           sleep 10
           shot screen-privacy -brain privacy
           shot screen-better -brain better
+          shot screen-ask -brain privacy -ask
+          shot screen-handheld -brain privacy -handheld
+          shot screen-composition -brain privacy -composition
+          shot screen-review-button -brain privacy -composition -review-button
+          shot screen-review -brain privacy -review
           shot screen-photo -photo
           shot screen-settings -settings
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-$GITHUB_RUN_NUMBER" SceneCam.ipa screen-privacy.png screen-better.png screen-photo.png screen-settings.png --title "SceneCam build $GITHUB_RUN_NUMBER" --notes "Unsigned iPhone app. Install SceneCam.ipa with Sideloadly. Screenshots come from the simulator with sample data."
+          gh release create "build-$GITHUB_RUN_NUMBER" SceneCam.ipa screen-privacy.png screen-better.png screen-photo.png screen-settings.png screen-ask.png screen-handheld.png screen-composition.png screen-review-button.png screen-review.png --title "SceneCam build $GITHUB_RUN_NUMBER" --notes "Unsigned iPhone app. Install SceneCam.ipa with Sideloadly. Screenshots come from the simulator with sample data."
