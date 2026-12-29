@@ -7,6 +7,7 @@ permissions:
   contents: write
 jobs:
   build:
+    if: ${{ !contains(github.event.head_commit.message, '[visual-only]') }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -63,3 +64,42 @@ jobs:
           shot screen-composition -composition
           shot screen-review -review
           shot screen-settings -settings
+
+  visual-review:
+    if: ${{ contains(github.event.head_commit.message, '[visual-only]') }}
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project and build simulator
+        run: |
+          brew install xcodegen
+          mkdir -p Assets.xcassets/AppIcon.appiconset
+          cp icon.png Assets.xcassets/AppIcon.appiconset/icon.png
+          echo '{"info":{"author":"xcode","version":1}}' > Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Assets.xcassets/AppIcon.appiconset/Contents.json
+          xcodegen generate
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone 1[78]' | head -1 | grep -oE '[0-9A-F-]{36}')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcodebuild -project SceneCam.xcodeproj -scheme SceneCam -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build > /tmp/sim.log 2>&1 || { tail -60 /tmp/sim.log; exit 1; }
+      - name: Capture and attach new screens
+        run: |
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" sim/Build/Products/Debug-iphonesimulator/SceneCam.app
+          bundle=design.amessnerdev.scenecam
+          shot() {
+            local name="$1"; shift
+            xcrun simctl launch "$UDID" "$bundle" -demo -brain privacy "$@"
+            sleep 5
+            xcrun simctl io "$UDID" screenshot "$name.png"
+            gh release upload build-4 "$name.png" --clobber
+            xcrun simctl terminate "$UDID" "$bundle"
+          }
+          shot screen-ask -ask
+          shot screen-handheld -handheld
+          shot screen-composition -composition
+          shot screen-review-button -composition -review-button
+          shot screen-review -review
