@@ -14,13 +14,13 @@ targets:
       - AppleModel.swift
       - CameraModel.swift
       - Views.swift
-      - Assets.xcassets
+      - AppIcon.icon
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: SceneCam
-        CFBundleShortVersionString: "1.2"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.2.1"
+        CFBundleVersion: "4"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
